@@ -132,7 +132,7 @@ let round = 1;
 let pending = null;    // { player, resolve } while waiting for a human click
 let gen = 0;           // incremented on every new game to cancel old loops
 let trails = [];       // fading afterimages left by moving stones
-const TRAIL_DURATION = 1500;
+const TRAIL_DURATION = 2500;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;
