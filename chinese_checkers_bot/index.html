@@ -100,9 +100,9 @@ const MESSAGES = {
   this_place_is_occupied: 'That cell is occupied.',
 };
 
-const AI_DELAY = 200;
-const AI_STEP_DELAY = 100;
-const AI_TURN_PAUSE = 500;
+const AI_DELAY = 100;
+const AI_STEP_DELAY = 50;
+const AI_TURN_PAUSE = 250;
 const BOARD_WIDTH = 640;
 const BOARD_HEIGHT = 480;
 const CELL = 30;
@@ -132,7 +132,7 @@ let round = 1;
 let pending = null;    // { player, resolve } while waiting for a human click
 let gen = 0;           // incremented on every new game to cancel old loops
 let trails = [];       // fading afterimages left by moving stones
-const TRAIL_DURATION = 3000;
+const TRAIL_DURATION = 1500;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;
