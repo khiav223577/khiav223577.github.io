@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chinese Checkers Bot</title>
+<style>
+  body { margin: 0; background: #1e1e1e; color: #eee; font-family: sans-serif; }
+  #wrap { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; align-items: flex-start; padding: 16px; }
+  #menu { width: 180px; background: #2b2b2b; padding: 12px; border-radius: 6px; box-sizing: border-box; }
+  fieldset { border: 1px solid #555; margin: 0 0 12px; padding: 6px 10px; }
+  legend { padding: 0 4px; }
+  label { display: block; margin: 4px 0; cursor: pointer; }
+  button { width: 100%; padding: 8px; border: 0; border-radius: 4px; background: #c87878; color: #fff; cursor: pointer; font-size: 15px; }
+  button:hover { background: #d99090; }
+  #help { font-size: 13px; color: #bbb; line-height: 1.4; margin-top: 12px; }
+  #game { width: 960px; max-width: 100%; min-width: 0; }
+  #board { display: block; background: #111; border-radius: 6px; width: 100%; height: auto; }
+  #status { min-height: 1.4em; margin-top: 8px; font-size: 16px; color: #ddd; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="menu">
+    <fieldset>
+      <legend>Players</legend>
+      <label><input type="radio" name="players" value="1"> 1</label>
+      <label><input type="radio" name="players" value="2"> 2</label>
+      <label><input type="radio" name="players" value="3"> 3</label>
+      <label><input type="radio" name="players" value="4" checked> 4</label>
+      <label><input type="radio" name="players" value="6"> 6</label>
+    </fieldset>
+    <fieldset>
+      <legend>Mode</legend>
+      <label title="Computer vs Player: you play the first colour"><input type="radio" name="mode" value="CvP" checked> CvP</label>
+      <label title="Computer vs Computer"><input type="radio" name="mode" value="CvC"> CvC</label>
+      <label title="Player vs Player (hot seat)"><input type="radio" name="mode" value="PvP"> PvP</label>
+    </fieldset>
+    <button id="newGame">New game</button>
+    <p id="help">Click one of your stones to select it, then click an empty cell to move. To jump, click a cell two steps away over a stone. Keep jumping if you like, then click the selected stone again to end your turn.</p>
+  </div>
+  <div id="game">
+    <canvas id="board" width="960" height="720"></canvas>
+    <div id="status"></div>
+  </div>
+</div>
+<script>
+'use strict';
+
+// Board cells as hex coordinates, same ordering as Board::ALL_BOARD_XY in board.rb
+const BOARD_XY = [
+  [0,0],
+  [0,1],[1,0],
+  [0,2],[1,1],[2,0],
+  [0,3],[1,2],[2,1],[3,0],
+  [-4,8],[-3,7],[-2,6],[-1,5],[0,4],[1,3],[2,2],[3,1],[4,0],[5,-1],[6,-2],[7,-3],[8,-4],
+  [-3,8],[-2,7],[-1,6],[0,5],[1,4],[2,3],[3,2],[4,1],[5,0],[6,-1],[7,-2],[8,-3],
+  [-2,8],[-1,7],[0,6],[1,5],[2,4],[3,3],[4,2],[5,1],[6,0],[7,-1],[8,-2],
+  [-1,8],[0,7],[1,6],[2,5],[3,4],[4,3],[5,2],[6,1],[7,0],[8,-1],
+  [0,8],[1,7],[2,6],[3,5],[4,4],[5,3],[6,2],[7,1],[8,0],
+  [0,9],[1,8],[2,7],[3,6],[4,5],[5,4],[6,3],[7,2],[8,1],[9,0],
+  [0,10],[1,9],[2,8],[3,7],[4,6],[5,5],[6,4],[7,3],[8,2],[9,1],[10,0],
+  [0,11],[1,10],[2,9],[3,8],[4,7],[5,6],[6,5],[7,4],[8,3],[9,2],[10,1],[11,0],
+  [0,12],[1,11],[2,10],[3,9],[4,8],[5,7],[6,6],[7,5],[8,4],[9,3],[10,2],[11,1],[12,0],
+  [5,8],[6,7],[7,6],[8,5],
+  [6,8],[7,7],[8,6],
+  [7,8],[8,7],
+  [8,8],
+];
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]];
+const START_AREAS = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  [10, 23, 11, 35, 24, 12, 46, 36, 25, 13],
+  [22, 21, 34, 20, 33, 45, 19, 32, 44, 55],
+  [98, 99, 86, 100, 87, 75, 101, 88, 76, 65],
+  [110, 97, 109, 85, 96, 108, 74, 84, 95, 107],
+  [120, 119, 118, 117, 116, 115, 114, 113, 112, 111],
+];
+const START_CELLS = new Set(START_AREAS.flat());
+const PLAYER_COLOR_OFFSETS = { 1: [0], 2: [0, 3], 3: [0, -2, 2], 4: [0, 1, 3, 4], 6: [0, 1, 2, 3, 4, 5] };
+const PLAYER_AREA_INDEXES = { 1: [5], 2: [5, 0], 3: [5, 1, 2], 4: [5, 4, 1, 0], 6: [5, 4, 3, 2, 1, 0] };
+
+// [main, light] per colour index; 0 = gray (goal/start areas)
+const STONE_COLORS = [
+  [[128, 128, 128], [128, 128, 128]],
+  [[255, 0, 0], [255, 128, 128]],
+  [[216, 216, 0], [235, 235, 160]],
+  [[0, 192, 0], [128, 223, 128]],
+  [[0, 216, 216], [160, 235, 235]],
+  [[0, 0, 255], [128, 128, 255]],
+  [[216, 0, 216], [235, 128, 235]],
+];
+const EMPTY_COLOR = [[200, 200, 200], [200, 200, 200]];
+const COLOR_NAMES = ['Gray', 'Red', 'Yellow', 'Green', 'Cyan', 'Blue', 'Fuchsia'];
+const MESSAGES = {
+  cant_select_others_stone: "That's not your stone.",
+  illegal_movement: 'Illegal move.',
+  you_had_jumpped: 'You already jumped. Jump again or click the selected stone to finish.',
+  cant_jump_without_other_stone: 'There is no stone to jump over.',
+  this_place_is_occupied: 'That cell is occupied.',
+};
+
+const AI_DELAY = 200;
+const AI_STEP_DELAY = 100;
+const AI_TURN_PAUSE = 500;
+const BOARD_WIDTH = 640;
+const BOARD_HEIGHT = 480;
+const CELL = 30;
+const STONE_R = 10;
+const ORIGIN_X = 320;
+const ORIGIN_Y = 30;
+const SQRT3_2 = Math.sqrt(3) / 2;
+
+const canvas = document.getElementById('board');
+const ctx = canvas.getContext('2d');
+ctx.scale(canvas.width / BOARD_WIDTH, canvas.height / BOARD_HEIGHT);
+const statusEl = document.getElementById('status');
+
+const key = (x, y) => `${x},${y}`;
+const XY_TO_IDX = new Map(BOARD_XY.map(([x, y], i) => [key(x, y), i]));
+const idxAt = (x, y) => {
+  const i = XY_TO_IDX.get(key(x, y));
+  return i === undefined ? null : i;
+};
+const NEXT = BOARD_XY.map(([x, y]) => DIRS.map(([dx, dy]) => idxAt(x + dx, y + dy)));
+
+let cellColor = [];   // null = empty, 0 = gray, 1..6 = player colour
+let originColor = [];  // colour each cell returns to when its stone leaves
+let players = [];
+let turn = 0;
+let round = 1;
+let pending = null;    // { player, resolve } while waiting for a human click
+let gen = 0;           // incremented on every new game to cancel old loops
+let trails = [];       // fading afterimages left by moving stones
+const TRAIL_DURATION = 3000;
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+const roundHalfAway = v => Math.sign(v) * Math.round(Math.abs(v));
+const setStatus = text => { statusEl.textContent = text; };
+
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function dist(a, b) {
+  const dx = BOARD_XY[b][0] - BOARD_XY[a][0];
+  const dy = BOARD_XY[b][1] - BOARD_XY[a][1];
+  return Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dx + dy));
+}
+
+function cellPixel(i) {
+  const [bx, by] = BOARD_XY[i];
+  return { x: ORIGIN_X + (bx - by) * 0.5 * CELL, y: ORIGIN_Y + (bx + by) * SQRT3_2 * CELL };
+}
+
+function pixelToCell(px, py) {
+  const rx = px - ORIGIN_X;
+  const ry = py - ORIGIN_Y;
+  const xMinusY = rx / (0.5 * CELL);
+  const xPlusY = ry / (SQRT3_2 * CELL);
+  return idxAt(roundHalfAway((xPlusY + xMinusY) / 2), roundHalfAway((xPlusY - xMinusY) / 2));
+}
+
+// ---------------- game setup and rules (board.rb, player.rb) ----------------
+
+function setupGame(mode, count) {
+  cellColor = BOARD_XY.map((_, i) => (START_CELLS.has(i) ? 0 : null));
+  originColor = cellColor.slice();
+  const choose = Math.floor(Math.random() * count);
+  const colors = PLAYER_COLOR_OFFSETS[count].map(s => ((choose + s) % 6 + 6) % 6 + 1);
+  const areas = PLAYER_AREA_INDEXES[count].map(a => ({ start: START_AREAS[a], goal: START_AREAS[5 - a] }));
+  players = colors.map((color, idx) => {
+    areas[idx].start.forEach(i => { cellColor[i] = color; });
+    return {
+      color,
+      goal: areas[idx].goal,
+      ai: mode === 'CvC' || (mode === 'CvP' && idx > 0),
+      selected: null,
+      moves: 0,
+    };
+  });
+}
+
+function occupied(i) {
+  return cellColor[i] !== null && cellColor[i] !== 0;
+}
+
+function switchColor(target, source) {
+  const trailColor = cellColor[target] > 0 ? cellColor[target] : cellColor[source];
+  trails.push({ from: source, to: target, color: trailColor, startedAt: performance.now() });
+  cellColor[target] = cellColor[source];
+  cellColor[source] = originColor[source];
+}
+
+function finish(p) {
+  p.moves = 0;
+  return 'finish';
+}
+
+function playAction(p, i) {
+  if (i === null) return 'invalid';
+  const prev = p.selected;
+  if (prev === null) {
+    if (cellColor[i] !== p.color) return 'cant_select_others_stone';
+    p.selected = i;
+  } else if (prev === i) {
+    p.selected = null;
+    if (p.moves > 0) return finish(p);
+  } else if (cellColor[prev] === cellColor[i]) {
+    if (p.moves > 0) return 'illegal_movement';
+    p.selected = i;
+  } else if (!occupied(i)) {
+    const d = dist(prev, i);
+    if (d === 1) {
+      if (p.moves > 0) return 'you_had_jumpped';
+      switchColor(i, prev);
+      p.selected = null;
+      return finish(p);
+    }
+    if (d !== 2) return 'illegal_movement';
+    const mx = BOARD_XY[i][0] + BOARD_XY[prev][0];
+    const my = BOARD_XY[i][1] + BOARD_XY[prev][1];
+    if (mx % 2 !== 0 || my % 2 !== 0) return 'illegal_movement';
+    const middle = idxAt(mx / 2, my / 2);
+    if (middle === null || !occupied(middle)) return 'cant_jump_without_other_stone';
+    switchColor(i, prev);
+    p.moves++;
+    p.selected = i;
+  } else {
+    return 'this_place_is_occupied';
+  }
+  return 'success';
+}
+
+const isWinner = p => p.goal.every(i => cellColor[i] === p.color);
+
+function remainOf(p) {
+  let total = -20;
+  cellColor.forEach((c, i) => { if (c === p.color) total += dist(i, p.goal[0]); });
+  return total;
+}
+
+// ---------------- Greedy AI (port of lib/ruby/greedy_ai.rb) ----------------
+
+// Returns the best move as a list of cell indexes: [start, landing1, landing2, ...].
+function greedySearch(p) {
+  const board = cellColor.map(c => (c === null ? 0 : c));
+  const goal = p.goal[0];
+  const heuristic = pos => pos.reduce((sum, i) => {
+    let d = dist(i, goal);
+    if (d <= 3) d = Math.floor(d / 2);
+    return sum + d;
+  }, 0);
+
+  const pos = [];
+  board.forEach((c, i) => { if (c === p.color) pos.push(i); });
+  shuffle(pos);
+
+  let bestValue = Infinity;
+  let best = null;
+  const path = [];
+  const visit = () => {
+    const value = heuristic(pos);
+    if (value < bestValue) {
+      bestValue = value;
+      best = path.slice();
+    }
+  };
+
+  for (let s = 0; s < pos.length; s++) {
+    const start = pos[s];
+    path.length = 0;
+    path.push(start);
+
+    for (const dir of shuffle([0, 1, 2, 3, 4, 5])) {
+      const n = NEXT[start][dir];
+      if (n === null || board[n] !== 0) continue;
+      pos[s] = n;
+      path.push(n);
+      visit();
+      path.pop();
+      pos[s] = start;
+    }
+
+    const visited = new Set();
+    const jump = cur => {
+      for (const dir of shuffle([0, 1, 2, 3, 4, 5])) {
+        const over = NEXT[cur][dir];
+        if (over === null || board[over] === 0) continue;
+        const land = NEXT[over][dir];
+        if (land === null || board[land] !== 0 || visited.has(land)) continue;
+        visited.add(land);
+        pos[s] = land;
+        path.push(land);
+        visit();
+        jump(land);
+        path.pop();
+        pos[s] = cur;
+        visited.delete(land);
+      }
+    };
+    jump(start);
+    pos[s] = start;
+  }
+  return best || [];
+}
+
+// ---------------- turn loop ----------------
+
+function promptFor(p) {
+  const name = COLOR_NAMES[p.color];
+  return p.selected !== null
+    ? `${name}: click an empty cell to move or jump, or click the selected stone to finish.`
+    : `${name}: select one of your stones.`;
+}
+
+function playHumanTurn(p) {
+  return new Promise(resolve => {
+    pending = { player: p, resolve };
+    setStatus(promptFor(p));
+    render();
+  });
+}
+
+async function playAiTurn(p, myGen) {
+  setStatus(`${COLOR_NAMES[p.color]} (AI) is thinking...`);
+  await sleep(AI_STEP_DELAY);
+  if (myGen !== gen) return 'stale';
+  const path = greedySearch(p);
+  if (path.length === 0) return 'fail';
+  for (let k = 0; k < path.length; k++) {
+    await sleep(AI_DELAY);
+    if (myGen !== gen) return 'stale';
+    const last = k === path.length - 1;
+    let result = playAction(p, path[k]);
+    if (last && result === 'success') result = playAction(p, path[k]);
+    if (last ? result !== 'finish' : result !== 'success') return 'fail';
+    render();
+  }
+  await sleep(AI_TURN_PAUSE);
+  if (myGen !== gen) return 'stale';
+  return isWinner(p) ? 'win' : 'next';
+}
+
+async function runGame(myGen) {
+  for (;;) {
+    const p = players[turn];
+    const result = p.ai ? await playAiTurn(p, myGen) : await playHumanTurn(p);
+    if (myGen !== gen) return;
+    if (result === 'win') {
+      setStatus(`${COLOR_NAMES[p.color]} wins!`);
+      render();
+      return;
+    }
+    if (result === 'fail') {
+      setStatus(`${COLOR_NAMES[p.color]} (AI) has no legal move. Game over.`);
+      render();
+      return;
+    }
+    turn = (turn + 1) % players.length;
+    if (turn === 0) round++;
+    render();
+  }
+}
+
+function newGame() {
+  gen++;
+  pending = null;
+  trails = [];
+  const mode = document.querySelector('input[name="mode"]:checked').value;
+  const count = Number(document.querySelector('input[name="players"]:checked').value);
+  setupGame(mode, count);
+  turn = 0;
+  round = 1;
+  setStatus('');
+  render();
+  runGame(gen);
+}
+
+function onBoardClick(e) {
+  if (!pending) return;
+  const rect = canvas.getBoundingClientRect();
+  const i = pixelToCell(
+    (e.clientX - rect.left) * BOARD_WIDTH / rect.width,
+    (e.clientY - rect.top) * BOARD_HEIGHT / rect.height);
+  const p = pending.player;
+  const result = playAction(p, i);
+  if (result === 'invalid') return;
+  if (result === 'finish') {
+    const outcome = isWinner(p) ? 'win' : 'next';
+    const resolve = pending.resolve;
+    pending = null;
+    setStatus('');
+    render();
+    resolve(outcome);
+    return;
+  }
+  setStatus(result === 'success' ? promptFor(p) : (MESSAGES[result] || ''));
+  render();
+}
+
+// ---------------- rendering ----------------
+
+function drawStone(x, y, colors) {
+  ctx.fillStyle = rgb(colors[1]);
+  ctx.beginPath();
+  ctx.arc(x, y, STONE_R, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = rgb(colors[0]);
+  ctx.beginPath();
+  ctx.arc(x, y, STONE_R - 2, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawTrail(tr) {
+  const ratio = Math.min((performance.now() - tr.startedAt) / TRAIL_DURATION, 1);
+  const alpha = 0.5 * (ratio <= 0.5 ? 1 : Math.pow(1 - (ratio - 0.5) / 0.5, 4));
+  const from = cellPixel(tr.from);
+  const to = cellPixel(tr.to);
+  const nx = to.y - from.y;
+  const ny = from.x - to.x;
+  const len = Math.hypot(nx, ny);
+  const band = w => {
+    const ux = nx / len * w;
+    const uy = ny / len * w;
+    ctx.beginPath();
+    ctx.moveTo(from.x + ux, from.y + uy);
+    ctx.lineTo(from.x - ux, from.y - uy);
+    ctx.lineTo(to.x - ux, to.y - uy);
+    ctx.lineTo(to.x + ux, to.y + uy);
+    ctx.closePath();
+    ctx.fill();
+  };
+  const [r, g, b] = STONE_COLORS[tr.color][0];
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = `rgba(0,0,0,${alpha * 1.2})`;
+  band(5);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = `rgba(${r},${g},${b},${alpha})`;
+  band(4);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function render() {
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#111';
+  ctx.fillRect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
+
+  const current = players[turn];
+  const selected = current ? current.selected : null;
+  cellColor.forEach((c, i) => {
+    if (i === selected) return;
+    const { x, y } = cellPixel(i);
+    drawStone(x, y, c === null ? EMPTY_COLOR : STONE_COLORS[c]);
+  });
+  if (selected !== null) {
+    const { x, y } = cellPixel(selected);
+    drawStone(x, y - 5, STONE_COLORS[current.color]);
+  }
+  trails.forEach(drawTrail);
+
+  ctx.font = '22px sans-serif';
+  ctx.fillStyle = '#fff';
+  ctx.fillText('Turn:', 15, 48);
+  if (current) {
+    ctx.fillStyle = rgb(STONE_COLORS[current.color][0]);
+    ctx.fillRect(75, 50, 20, 20);
+  }
+  ctx.fillStyle = '#ffff00';
+  ctx.fillText(`Round: ${round}`, 15, 75);
+
+  const n = players.length;
+  const [sy, span] = n === 4 ? [12, 24] : n === 6 ? [6, 18] : [20, 24];
+  const x = 550;
+  const barW = 70;
+  players.forEach((p, idx) => {
+    const remain = remainOf(p);
+    const ratio = Math.min(Math.max(remain / 120, 0), 1);
+    const y = sy + span * idx;
+    ctx.fillStyle = 'rgb(60,60,60)';
+    ctx.fillRect(x - barW, y + 7, barW * 2, 10);
+    ctx.fillStyle = rgb(STONE_COLORS[p.color][0]);
+    ctx.fillRect(x - barW * ratio, y + 7, barW * 2 * ratio, 10);
+    ctx.textAlign = 'right';
+    ctx.fillText(String(remain), x - barW - 8, y);
+    ctx.textAlign = 'left';
+  });
+}
+
+canvas.addEventListener('click', onBoardClick);
+document.getElementById('newGame').addEventListener('click', newGame);
+
+function animate() {
+  const now = performance.now();
+  trails = trails.filter(tr => now - tr.startedAt < TRAIL_DURATION);
+  render();
+  requestAnimationFrame(animate);
+}
+animate();
+newGame();
+</script>
+</body>
+</html>
